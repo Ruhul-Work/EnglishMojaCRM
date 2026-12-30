@@ -1,0 +1,192 @@
+function openIntakeModal(pid=null){
+  if(!BOOKS.length){toast('আগে বইয়ের তালিকায় অন্তত একটি সক্রিয় বই যুক্ত করুন',true);return;}
+  ui.ik={partnerId:pid,lines:[newLine(BOOKS[0]?.id,10)]};
+  PICK_HOOK.ik=()=>{$('#ikPicker').innerHTML=pickerHTML('ik');};
+  openModal(mhead('অর্ডার রিসিভ','শিক্ষক বা লাইব্রেরি যা চেয়েছেন তা লিখুন — অ্যাডমিন দর ঠিক করে অর্ডার প্লেস করবেন।')+
+  `<div style="display:grid;gap:16px"><div class="field"><span>কার অর্ডার</span><div id="ikPicker">${pickerHTML('ik')}</div></div>
+  <div class="field"><span>বই ও কপি সংখ্যা</span><div id="lines-ik">${linesHTML('ik','simple')}</div><button type="button" class="btn btn-sm btn-soft" style="justify-self:start" onclick="lineAdd('ik')">${ic('plus')}আরেকটি বই</button></div>
+  <label class="field"><span>নোট (কবে লাগবে, ডেলিভারি, পেমেন্ট ইত্যাদি)</span><textarea class="textarea" id="ikNote" maxlength="1000"></textarea></label></div>
+  <div class="modal-foot"><button class="btn btn-line" onclick="closeModal()">বাতিল</button><button class="btn btn-dark" onclick="saveIntake()">${ic('inbox')}অ্যাডমিনকে পাঠান</button></div>`);
+}
+async function saveIntake(){
+  const st=ui.ik;if(!st.partnerId){invalid($('#ikPicker input'),'কার অর্ডার তা নির্বাচন করুন');return;}
+  const items=st.lines.filter(l=>l.qty>0).map(l=>({bookId:l.bookId,qty:l.qty}));if(!items.length){toast('অন্তত একটি বই দিন',true);return;}
+  try{const r=await api('POST','intakes',{partnerId:st.partnerId,items,note:$('#ikNote').value.trim()});upsert('intakes',r.intake,true);}
+  catch(e){apiFail(e,{note:$('#ikNote')});return;}
+  closeModal();toast('অর্ডার রিসিভ অ্যাডমিনকে পাঠানো হয়েছে');render();
+}
+function rejectIntake(id){const i=DB.intakes.find(x=>x.id===id);if(!i)return;askConfirm('অর্ডার রিসিভ বাতিল করবেন?',`${esc(partnerById(i.partnerId)?.name)}-এর এই রিসিভটি বাতিল হিসেবে চিহ্নিত হবে।`,'বাতিল করুন',async()=>{
+  try{const r=await api('PATCH',`intakes/${id}/reject`);upsert('intakes',r.intake);toast('বাতিল করা হয়েছে');render();}catch(e){apiFail(e);}
+});}
+function intakeToOrder(id){const i=DB.intakes.find(x=>x.id===id);if(!i)return;startOrder(i.partnerId,i);}
+
+/* ---------- new order ---------- */
+function startOrder(pid=null,intake=null){
+  if(!can('orders.create')){toast('অর্ডার প্লেস করার অনুমতি আপনার নেই',true);return;}
+  if(!BOOKS.length){toast('আগে বইয়ের তালিকায় অন্তত একটি সক্রিয় বই যুক্ত করুন',true);return;}
+  ui.no={mode:'sale',partnerId:pid,intakeId:intake?intake.id:null,lines:intake?intake.items.map(x=>newLine(x.bookId,x.qty)):[newLine(BOOKS[0]?.id,10)],note:intake?intake.note:''};
+  closeModal();go('neworder');
+}
+VIEWS.neworder=()=>{
+  if(!ui.no)ui.no={partnerId:null,intakeId:null,lines:[newLine(BOOKS[0]?.id,10)],note:'',mode:can('orders.create')?'sale':'courtesy'};
+  if(ui.no.mode==='sale'&&!can('orders.create'))ui.no.mode='courtesy';if(ui.no.mode==='courtesy'&&!can('courtesy.manage'))ui.no.mode='sale';
+  const st=ui.no;const p=partnerById(st.partnerId);const intake=st.intakeId?DB.intakes.find(i=>i.id===st.intakeId):null;const cz=st.mode==='courtesy';
+  return head(cz?'সৌজন্য কপি পাঠান':'নতুন অর্ডার',cz?'শিক্ষককে বিনামূল্যে বই দিন। এখান থেকে পাঠালে "সৌজন্য ট্র্যাকিং"-এ নিজে থেকেই যুক্ত হবে।':'বইয়ের দর, ফ্রি কপি আর ছাড় আপনি নিজে ঠিক করবেন। দর শুরুতে englishmoja.com এর দাম থেকে আসে।',
+    intake||!(can('orders.create')&&can('courtesy.manage'))?'':`<div class="seg" role="tablist" aria-label="ধরন"><button class="${cz?'':'on'}" onclick="setNoMode('sale')">${ic('cart')}বিক্রয় অর্ডার</button><button class="${cz?'on':''}" onclick="setNoMode('courtesy')">${ic('gift')}সৌজন্য কপি</button></div>`)+
+  (cz?`<div class="banner">${ic('gift')}<div class="grow"><b>সৌজন্য কপি — বিনামূল্যে</b><span>কোনো দাম বা পেমেন্ট লাগবে না। পাঠানোর তারিখ, বই আর কপি সংখ্যা সৌজন্য ট্র্যাকিং ও শিক্ষকের প্রোফাইলে দেখাবে।</span></div></div>`:'')+
+  (intake?`<div class="banner">${ic('inbox')}<div class="grow"><b>অর্ডার রিসিভ থেকে তৈরি হচ্ছে</b><span>${esc(staffName(intake.by))} পাঠিয়েছেন, ${fmtDT(intake.at)}। ${esc(intake.note)}</span></div></div>`:'')+
+  `<div class="grid g-side">
+    <div style="display:grid;gap:20px;min-width:0">
+      <div class="card"><div class="card-head"><div class="ring-ic">${ic('user')}</div><h3>${cz?'কোন শিক্ষককে দিচ্ছেন':'কার জন্য অর্ডার'}</h3></div><div id="noPicker">${pickerHTML('no',cz?'teacher':'all')}</div></div>
+      <div class="card"><div class="card-head"><div class="ring-ic">${ic('book')}</div><div><h3>বই</h3><div class="sub">${cz?'কোন বই কত কপি দিচ্ছেন':'দর ও ফ্রি কপি পরিবর্তন করা যায়'}</div></div></div>
+        <div id="lines-no">${linesHTML('no',cz?'simple':'order')}</div>
+        <button type="button" class="btn btn-sm btn-soft" onclick="lineAdd('no')">${ic('plus')}আরেকটি বই</button></div>
+      <div class="card"><div class="card-head"><div class="ring-ic">${ic('truck')}</div><h3>${cz?'পাঠানোর তথ্য':'ডেলিভারি ও পেমেন্ট'}</h3></div>
+        <div class="form-grid">
+          <label class="field"><span>ফোন</span><input class="input en" id="noPhone" value="${esc(p?.phone||'')}"></label>
+          <label class="field"><span>বিভাগ</span><select class="select" id="noDiv" onchange="fillDist('noDist',this.value)">${divOptions(p?.division)}</select></label>
+          <label class="field"><span>জেলা</span><select class="select" id="noDist">${distOptions(p?.division,p?.district)}</select></label>
+          ${cz?`<label class="field"><span>পাঠানোর তারিখ</span><input class="input" type="date" id="czDate" value="${todayISO()}"></label>`:`<label class="field"><span>ডেলিভারির ধরন</span><select class="select" id="noDelivery">${Object.entries(DELIVERY).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>`}
+          <label class="field full"><span>ডেলিভারি ঠিকানা</span><textarea class="textarea" id="noAddress" style="min-height:70px">${esc(p?.address||'')}</textarea></label>
+          ${cz?`<label class="field"><span>অবস্থা</span><select class="select" id="czStatus">${Object.entries(CSTATUS).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('')}</select></label><label class="field"><span>কুরিয়ার ট্র্যাকিং (ঐচ্ছিক)</span><input class="input en" id="czTrack"></label>`:''}
+          <div class="field full ${cz?'hide':''}"><span>পেমেন্ট মাধ্যম</span><div class="radio-cards">${Object.entries(PAYMENT).map(([k,v],i)=>`<label><input type="radio" name="noPay" value="${k}" ${i===0?'checked':''}><span>${v}</span></label>`).join('')}</div></div>
+          <label class="field full"><span>নোট</span><textarea class="textarea" id="noNote" style="min-height:70px">${esc(st.note||'')}</textarea></label>
+        </div></div>
+    </div>
+    <div><div class="card summary"><div class="card-head"><div class="ring-ic">${ic(cz?'gift':'file')}</div><h3>${cz?'সৌজন্যের হিসাব':'অর্ডারের হিসাব'}</h3></div><div id="noSummary"></div>
+      ${cz?'':`<label class="field" style="margin-top:8px"><span>অতিরিক্ত ছাড় (৳, ঐচ্ছিক)</span><input class="input en" type="number" min="0" id="noExtra" value="0" oninput="drawSummary()"></label>
+      <label class="field" style="margin-top:12px"><span>অগ্রিম পরিশোধ (৳, ঐচ্ছিক)</span><input class="input en" type="number" min="0" id="noPaid" value="0"></label>`}
+      <button class="btn btn-dark" style="width:100%;margin-top:16px;height:46px" onclick="placeOrder()">${ic(cz?'gift':'check')}${cz?'সৌজন্য কপি পাঠান':'অর্ডার প্লেস করুন'}</button>
+      <p class="label" style="margin-top:10px;text-align:center">${cz?'দিচ্ছেন':'অর্ডার করছেন'}: ${esc(me().name)}</p></div></div>
+  </div>`;
+};
+AFTER.neworder=()=>{
+  drawSummary();
+  PICK_HOOK.no=pid=>{const p=partnerById(pid);$('#noPicker').innerHTML=pickerHTML('no');if(p){$('#noPhone').value=p.phone;$('#noAddress').value=p.address||'';$('#noDiv').innerHTML=divOptions(p.division);$('#noDist').innerHTML=distOptions(p.division,p.district);}};
+};
+function setNoMode(m){
+  const st=ui.no;if(st.mode===m)return;st.mode=m;
+  if(m==='courtesy'){st.lines.forEach(l=>{l.qty=Math.min(l.qty,3)||2;l.free=0;});const p=partnerById(st.partnerId);if(p&&p.kind!=='teacher')st.partnerId=null;}
+  else st.lines.forEach(l=>{if(l.qty<10)l.qty=10;});
+  render();
+}
+function drawSummary(){
+  const el=$('#noSummary');if(!el)return;const L=ui.no.lines;
+  if(ui.no.mode==='courtesy'){const c=L.reduce((s,l)=>s+l.qty,0),v=L.reduce((s,l)=>s+bookById(l.bookId).price*l.qty,0);
+    el.innerHTML=`<div class="sum-row"><span>বই</span><b>${bn(L.length)}টি</b></div><div class="sum-row"><span>মোট কপি</span><b>${bn(c)}</b></div><div class="sum-row"><span>সাইটের দামে মূল্য</span><b class="amount">${money(v)}</b></div><div class="sum-row total"><span>শিক্ষকের খরচ</span><b style="color:var(--green)">বিনামূল্যে</b></div>`;return;}
+  const sub=L.reduce((s,l)=>s+l.price*l.qty,0),fv=L.reduce((s,l)=>s+l.price*l.free,0);const ex=Number($('#noExtra')?.value||0);
+  const copies=L.reduce((s,l)=>s+l.qty,0),free=L.reduce((s,l)=>s+l.free,0);
+  el.innerHTML=`<div class="sum-row"><span>মোট কপি</span><b>${bn(copies)}</b></div><div class="sum-row"><span>ফ্রি কপি</span><b>${bn(free)}</b></div>
+  <div class="sum-row"><span>বইয়ের মোট দাম</span><b class="amount">${money(sub)}</b></div><div class="sum-row"><span>ফ্রি কপির মূল্য</span><b class="amount">− ${money(fv)}</b></div>
+  ${ex?`<div class="sum-row"><span>অতিরিক্ত ছাড়</span><b class="amount">− ${money(ex)}</b></div>`:''}
+  <div class="sum-row total"><span>পরিশোধযোগ্য</span><b>${money(Math.max(0,sub-fv-ex))}</b></div>`;
+}
+async function placeOrder(){
+  if(ui.no.mode==='courtesy')return placeCourtesy();
+  const st=ui.no;const p=partnerById(st.partnerId);if(!p){invalid($('#noPicker input'),'আগে কার জন্য অর্ডার তা নির্বাচন করুন');return;}
+  const items=st.lines.filter(l=>l.qty>0).map(l=>({bookId:l.bookId,qty:l.qty,price:l.price,free:Math.min(l.free,l.qty)}));
+  if(!items.length){toast('অন্তত একটি বই দিন',true);return;}
+  const addr=$('#noAddress').value.trim();if(!addr){invalid($('#noAddress'),'ডেলিভারি ঠিকানা লিখুন');return;}
+  const phone=$('#noPhone').value.trim();if(phone&&!validPhone(phone)){invalid($('#noPhone'),'১১ সংখ্যার সঠিক মোবাইল নম্বর দিন');return;}
+  const body={partnerId:p.id,intakeId:st.intakeId,items,extra:Number($('#noExtra').value||0),paid:Number($('#noPaid')?.value||0),address:addr,phone,division:$('#noDiv').value,district:$('#noDist').value,payment:document.querySelector('input[name=noPay]:checked')?.value||'bkash',delivery:$('#noDelivery').value,note:$('#noNote').value.trim()};
+  let r;try{r=await api('POST','orders',body);}
+  catch(e){apiFail(e,{address:$('#noAddress'),phone:$('#noPhone'),district:$('#noDist'),extra:$('#noExtra'),paid:$('#noPaid'),partnerId:()=>$('#noPicker input')});return;}
+  upsert('orders',r.order);if(r.intake)upsert('intakes',r.intake);
+  ui.no=null;toast(`${r.order.id} অর্ডার প্লেস হয়েছে`);go('orders');showInvoice(r.order.id);
+}
+async function placeCourtesy(){
+  const st=ui.no;const p=partnerById(st.partnerId);if(!p){invalid($('#noPicker input'),'কোন শিক্ষককে দিচ্ছেন তা নির্বাচন করুন');return;}
+  const items=st.lines.filter(l=>l.qty>0).map(l=>({bookId:l.bookId,qty:l.qty}));if(!items.length){toast('অন্তত একটি বই দিন',true);return;}
+  const phone=$('#noPhone').value.trim();if(phone&&!validPhone(phone)){invalid($('#noPhone'),'১১ সংখ্যার সঠিক মোবাইল নম্বর দিন');return;}
+  const body={partnerId:p.id,items,date:$('#czDate').value||todayISO(),status:$('#czStatus').value,tracking:$('#czTrack').value.trim(),note:$('#noNote').value.trim(),address:$('#noAddress').value.trim(),phone,district:$('#noDist').value,division:$('#noDiv').value};
+  try{const r=await api('POST','courtesy',body);upsert('courtesy',r.courtesy);}
+  catch(e){apiFail(e,{date:$('#czDate'),tracking:$('#czTrack'),phone:$('#noPhone'),district:$('#noDist'),partnerId:()=>$('#noPicker input')});return;}
+  ui.no=null;toast(`${p.name}-কে সৌজন্য কপি — সৌজন্য ট্র্যাকিংয়ে যুক্ত হয়েছে`);ui.courtesy.tab='list';go('courtesy');
+}
+function startCourtesy(pid=null){if(!can('courtesy.manage')){toast('সৌজন্য কপি দেওয়ার অনুমতি আপনার নেই',true);return;}if(!BOOKS.length){toast('আগে বইয়ের তালিকায় অন্তত একটি সক্রিয় বই যুক্ত করুন',true);return;}ui.no={partnerId:pid,intakeId:null,lines:[newLine(BOOKS[0]?.id,2)],note:'',mode:'courtesy'};closeModal();go('neworder');}
+const divOptions=sel=>Object.keys(DIVISIONS).map(d=>`<option ${d===sel?'selected':''}>${esc(d)}</option>`).join('');
+const distOptions=(div,sel)=>(DIVISIONS[div]||Object.values(DIVISIONS)[0]||[]).map(d=>`<option ${d===sel?'selected':''}>${esc(d)}</option>`).join('');
+function fillDist(id,div){const el=document.getElementById(id);if(el)el.innerHTML=distOptions(div);}
+
+/* ---------- orders ---------- */
+VIEWS.orders=()=>{
+  const st=ui.orders;const mk=monthKeys(6).reverse();
+  const all=liveOrders();const amt=all.reduce((s,o)=>s+orderTotal(o),0);
+  const inProg=DB.orders.filter(o=>['new','processing','shipped'].includes(o.status)).length;const due=all.reduce((s,o)=>s+orderDue(o),0);const dueN=all.filter(o=>orderDue(o)>0).length;
+  return head('অর্ডার তালিকা','সব শিক্ষক ও লাইব্রেরির অর্ডার। অবস্থা পরিবর্তন, ইনভয়েস আর ট্র্যাকিং এখান থেকে।',`<button class="btn btn-line" onclick="exportOrders()">${ic('download')}CSV এক্সপোর্ট</button>${can('orders.create')?`<button class="btn btn-dark" onclick="startOrder()">${ic('plus')}নতুন অর্ডার</button>`:''}`)+
+  `<div class="grid g4" style="margin-bottom:18px">
+    ${statCard('list','মোট অর্ডার',bn(all.length)+'টি')}${statCard('chart','মোট বিক্রি',money(amt))}
+    ${statCard('wallet','বকেয়া',money(due),'r',`${bn(dueN)}টি অর্ডারে`)}${statCard('truck','চলমান',bn(inProg)+'টি','b','ডেলিভারি বাকি')}</div>
+  <div class="card"><div class="toolbar">
+    <div class="search">${ic('search')}<input class="input" placeholder="অর্ডার নম্বর, নাম বা ফোন" value="${esc(st.q)}" oninput="ui.orders.q=this.value;drawOrders()"></div>
+    <select class="select" onchange="ui.orders.kind=this.value;drawOrders()" aria-label="ধরন"><option value="all">সব পার্টনার</option><option value="teacher" ${st.kind==='teacher'?'selected':''}>শিক্ষক</option><option value="library" ${st.kind==='library'?'selected':''}>লাইব্রেরি</option></select>
+    <select class="select" onchange="ui.orders.status=this.value;drawOrders()" aria-label="অবস্থা"><option value="all">সব অবস্থা</option>${Object.entries(OSTATUS).map(([k,v])=>`<option value="${k}" ${st.status===k?'selected':''}>${v[0]}</option>`).join('')}</select>
+    <select class="select" onchange="ui.orders.pay=this.value;drawOrders()" aria-label="পেমেন্ট"><option value="all">সব পেমেন্ট</option>${['paid','partial','due'].map(k=>`<option value="${k}" ${ui.orders.pay===k?'selected':''}>${PSTATUS[k][0]}</option>`).join('')}</select>
+    <select class="select" onchange="ui.orders.month=this.value;drawOrders()" aria-label="মাস"><option value="">সব মাস</option>${mk.map(k=>`<option value="${k}" ${st.month===k?'selected':''}>${monthLabel(k)}</option>`).join('')}</select>
+  </div><div id="ordersTable"></div></div>`;
+};
+AFTER.orders=()=>drawOrders();
+function filteredOrders(){
+  const st=ui.orders;const q=st.q.trim();const np=normPhone(q);
+  return [...DB.orders].sort((a,b)=>b.at.localeCompare(a.at)).filter(o=>{const p=partnerById(o.partnerId);if(!p)return false;
+    if(st.kind!=='all'&&p.kind!==st.kind)return false;if(st.status!=='all'&&o.status!==st.status)return false;if(st.pay&&st.pay!=='all'&&payState(o)!==st.pay)return false;if(st.month&&monthKey(o.at)!==st.month)return false;
+    if(q&&!(o.id.toLowerCase().includes(q.toLowerCase())||p.name.includes(q)||p.institution.includes(q)||(np.length>=3&&normPhone(p.phone).includes(np))))return false;return true;});
+}
+let orderPage=1;
+function drawOrders(reset=true){
+  const el=$('#ordersTable');if(!el)return;if(reset)orderPage=1;const all=filteredOrders();const rows=all.slice(0,orderPage*20);
+  if(!all.length){el.innerHTML=emptyBox('কোনো অর্ডার পাওয়া যায়নি','ফিল্টার বদলে দেখুন বা নতুন অর্ডার তৈরি করুন।','list');return;}
+  el.innerHTML=`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>অর্ডার</th><th>পার্টনার</th><th>বই</th><th class="r">পরিশোধযোগ্য</th><th>পেমেন্ট</th><th>অবস্থা</th><th>তৈরি করেছেন</th><th class="r">কাজ</th></tr></thead><tbody>${rows.map(o=>{const p=partnerById(o.partnerId);return `<tr class="click" onclick="if(!event.target.closest('button,select,a,.nm'))openOrder('${o.id}')">
+    <td><b class="en">${o.id}</b><div class="sm">${fmtDate(o.at)}</div>${o.intakeId?'<span class="pill blue" style="margin-top:4px">রিসিভ থেকে</span>':''}</td>
+    <td><div class="nm" onclick="openProfile('${p.id}')">${esc(p.name)}</div><div class="sm">${KIND[p.kind]} · ${esc(o.district)}</div></td>
+    <td class="sm" style="color:var(--ink-2)">${o.items.map(i=>`${esc(bookById(i.bookId).title)} × ${bn(i.qty)}`).join('<br>')}</td>
+    <td class="r"><span class="amount">${money(orderTotal(o))}</span><div class="sm">${bn(orderCopies(o))} কপি${orderFree(o)?` (ফ্রি ${bn(orderFree(o))})`:''}</div></td>
+    <td>${pill(PSTATUS,payState(o))}${orderDue(o)>0?`<div class="sm" style="margin-top:3px">বাকি ${money(orderDue(o))}</div>`:''}<div class="sm">${PAYMENT[o.payment]}</div></td>
+    <td>${can('orders.update')?`<select class="select" onchange="setOrderStatus('${o.id}',this.value)" aria-label="অবস্থা">${Object.entries(OSTATUS).map(([k,v])=>`<option value="${k}" ${o.status===k?'selected':''}>${v[0]}</option>`).join('')}</select>`:pill(OSTATUS,o.status)}</td>
+    <td class="sm">${esc(staffName(o.by))}</td>
+    <td class="r"><div style="display:flex;gap:6px;justify-content:flex-end"><button class="btn btn-sm btn-line" onclick="openOrder('${o.id}')">বিস্তারিত</button><button class="btn btn-sm btn-soft" onclick="showInvoice('${o.id}')" title="ইনভয়েস" aria-label="ইনভয়েস">${ic('file')}</button></div></td></tr>`;}).join('')}</tbody></table></div>
+  <div class="more-row"><span class="label">মোট ${bn(all.length)}টির মধ্যে ${bn(rows.length)}টি দেখানো হচ্ছে</span>${rows.length<all.length?`<button class="btn btn-sm btn-line" onclick="orderPage++;drawOrders(false)">আরও দেখুন</button>`:''}</div>`;
+}
+async function setOrderStatus(id,s){
+  const o=DB.orders.find(x=>x.id===id);if(!o||o.status===s)return;
+  try{const r=await api('PATCH',`orders/${encodeURIComponent(id)}/status`,{status:s});upsert('orders',r.order);toast(`${id}: ${OSTATUS[s][0]}`);}
+  catch(e){apiFail(e);}
+  renderChrome();if($('#drawer').classList.contains('open'))openOrder(id);if(ui.page==='orders')drawOrders(false);
+}
+function exportOrders(){downloadCSV('orders.csv',[['অর্ডার','তারিখ','নাম','ধরন','প্রতিষ্ঠান','ফোন','বিভাগ','জেলা','বই','মোট কপি','ফ্রি কপি','মোট দাম','অতিরিক্ত ছাড়','পরিশোধযোগ্য','পেমেন্ট','ডেলিভারি','অবস্থা','পরিশোধিত','বকেয়া','কুরিয়ার','ট্র্যাকিং','তৈরি করেছেন']].concat(filteredOrders().map(o=>{const p=partnerById(o.partnerId);return [o.id,o.at.slice(0,10),p.name,KIND[p.kind],p.institution,o.phone,o.division,o.district,o.items.map(i=>`${bookById(i.bookId).title} x${i.qty} @${i.price}`).join('; '),orderCopies(o),orderFree(o),orderSub(o),o.extra||0,orderTotal(o),PAYMENT[o.payment],DELIVERY[o.delivery],OSTATUS[o.status][0],orderPaid(o),orderDue(o),o.courier||'',o.tracking||'',staffName(o.by)];})));}
+
+/* ---------- invoice & tracking ---------- */
+function invoiceHTML(o){
+  const p=partnerById(o.partnerId);
+  return `<div class="invoice" id="invoiceBox"><div class="inv-top"><div class="inv-brand"><div class="brand-mark">EM</div><div><b style="font-family:Outfit;font-size:20px">EnglishMoja</b><div class="muted" style="font-size:12.5px">englishmoja.com · বই অর্ডার ইনভয়েস</div></div></div>
+  <div style="text-align:right"><div class="muted" style="font-size:12.5px">ইনভয়েস নম্বর</div><b class="en" style="font-size:18px">${o.id}</b><div class="muted" style="font-size:12.5px">${fmtDate(o.at)}</div></div></div>
+  <div class="inv-grid"><div><h4>বিল প্রাপক</h4><b>${esc(p.name)}</b><div>${esc(p.institution)}</div><div class="en">${esc(o.phone||p.phone)}</div><div>${esc(o.address)}</div><div>${esc(o.district)}, ${esc(o.division)}</div></div>
+  <div style="text-align:right"><h4>পেমেন্ট ও ডেলিভারি</h4><div>${PAYMENT[o.payment]}</div><div>${DELIVERY[o.delivery]}</div><div>অবস্থা: ${OSTATUS[o.status][0]}</div></div></div>
+  <table><thead><tr><th>বই</th><th class="r">দর</th><th class="r">কপি</th><th class="r">ফ্রি</th><th class="r">মোট</th></tr></thead><tbody>${o.items.map(i=>`<tr><td>${esc(bookById(i.bookId).title)}</td><td class="r">${money(i.price)}</td><td class="r">${bn(i.qty)}</td><td class="r">${bn(i.free||0)}</td><td class="r">${money(i.price*(i.qty-(i.free||0)))}</td></tr>`).join('')}</tbody></table>
+  <div class="inv-sum"><div><span>বইয়ের মোট দাম</span><span>${money(orderSub(o))}</span></div>${orderFreeVal(o)?`<div><span>ফ্রি কপি (${bn(orderFree(o))}টি)</span><span>− ${money(orderFreeVal(o))}</span></div>`:''}${o.extra?`<div><span>অতিরিক্ত ছাড়</span><span>− ${money(o.extra)}</span></div>`:''}<div class="tot"><span>পরিশোধযোগ্য</span><span>${money(orderTotal(o))}</span></div>${orderPaid(o)?`<div><span>পরিশোধিত</span><span>${money(orderPaid(o))}</span></div><div style="font-weight:600"><span>বকেয়া</span><span>${money(orderDue(o))}</span></div>`:''}</div>
+  ${o.note?`<p style="margin-top:14px;font-size:13px"><b>নোট:</b> ${esc(o.note)}</p>`:''}
+  <div class="inv-foot">EnglishMoja-এর সাথে থাকার জন্য ধন্যবাদ। প্রশ্ন থাকলে যোগাযোগ করুন।</div></div>`;
+}
+function showInvoice(id){
+  const o=DB.orders.find(x=>x.id===id);if(!o)return;const p=partnerById(o.partnerId);
+  const mail=`mailto:${encodeURIComponent(p.email||'')}?subject=${encodeURIComponent('EnglishMoja ইনভয়েস '+o.id)}&body=${encodeURIComponent(`প্রিয় ${p.name},\n\nআপনার অর্ডার ${o.id} এর মোট পরিশোধযোগ্য ${orderTotal(o)} টাকা।\n\nধন্যবাদ,\nEnglishMoja`)}`;
+  openModal(mhead('ইনভয়েস',`${o.id} · ${esc(p.name)}`)+invoiceHTML(o)+`<div class="modal-foot"><a class="btn btn-line" href="${mail}">${ic('mail')}ইমেইল</a><button class="btn btn-line" onclick="invoiceJPG('${o.id}')">${ic('image')}JPG</button><button class="btn btn-dark" onclick="printInvoice('${o.id}')">${ic('printer')}প্রিন্ট / PDF</button></div>`,true);
+}
+function printInvoice(id){const o=DB.orders.find(x=>x.id===id);$('#printArea').innerHTML=invoiceHTML(o);window.print();}
+function invoiceJPG(id){
+  const box=$('#invoiceBox');if(typeof html2canvas==='undefined'||!box){toast('JPG তৈরি করা যায়নি, প্রিন্ট থেকে PDF নিন');return;}
+  html2canvas(box,{scale:2,backgroundColor:'#ffffff'}).then(c=>{const a=document.createElement('a');a.download=`invoice-${id}.jpg`;a.href=c.toDataURL('image/jpeg',.92);a.click();}).catch(()=>toast('JPG তৈরি করা যায়নি'));
+}
+function trackOrder(id){
+  const o=DB.orders.find(x=>x.id===id);if(!o)return;const p=partnerById(o.partnerId);
+  const steps=['অর্ডার গৃহীত','প্রসেসিং','প্যাকেজিং ও পাঠানো','ডেলিভারির পথে','ডেলিভারড'];
+  openModal(mhead('অর্ডার ট্র্যাকিং',`${o.id} · ${esc(p.name)} · ${fmtDate(o.at)}`)+timelineHTML(o)+(o.tracking?`<div class="banner" style="margin-top:6px">${ic('truck')}<div class="grow"><b>${esc(o.courier)}</b><span class="en">ট্র্যাকিং: ${esc(o.tracking)}</span></div></div>`:'')+`<div class="modal-foot"><button class="btn btn-line" onclick="closeModal()">বন্ধ করুন</button></div>`);
+}
+function timelineHTML(o){
+  if(o.status==='cancelled')return `<div class="banner warn">${ic('alert')}<div class="grow"><b>অর্ডারটি বাতিল করা হয়েছে</b><span>${fmtDT((o.history||[]).slice(-1)[0]?.at||o.at)}</span></div></div>`;
+  const keys=['new','processing','shipped','delivered'];const labels=['অর্ডার গৃহীত','প্রসেসিং ও প্যাকেজিং','কুরিয়ারে পাঠানো হয়েছে','ডেলিভারড'];
+  const idx=keys.indexOf(o.status);const hAt=k=>[...(o.history||[])].reverse().find(h=>h.status===k);
+  return `<div class="steps">${keys.map((k,i)=>{const done=i<idx||(i===idx&&k==='delivered'),cur=i===idx&&k!=='delivered';const h=hAt(k);return `<div class="step ${done||cur?'done':''} ${cur?'cur':''}"><div class="dotc">${done||cur?ic('check'):''}</div><div><b>${labels[i]}</b><span>${h&&i<=idx?fmtDT(h.at)+' · '+esc(staffName(h.by)):cur?'এখন এই ধাপে':'বাকি'}</span></div></div>`;}).join('')}</div>`;
+}
+
+/* ---------- partners (teachers / libraries) ---------- */
